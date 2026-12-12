@@ -1,0 +1,264 @@
+// BOBSPORT — schéma de base de données
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CUSTOMER
+  STAFF // personnel : accès à l'admin sauf tableau de bord et gestion du personnel
+  ADMIN
+}
+
+enum Gender {
+  HOMME
+  FEMME
+  UNISEXE
+  ENFANT
+}
+
+enum OrderStatus {
+  PENDING     // créée, en attente de paiement
+  PAID        // paiement confirmé
+  PROCESSING  // en préparation
+  SHIPPED     // expédiée / prête au retrait
+  DELIVERED   // livrée / retirée
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  ACCEPTED
+  REFUSED
+}
+
+enum DeliveryMethod {
+  LIVRAISON
+  RETRAIT
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String              // nom complet affiché (prénom + nom)
+  firstName    String?             // prénom
+  lastName     String?             // nom
+  email        String   @unique
+  phone        String?
+  passwordHash String
+  role         Role     @default(CUSTOMER)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  orders      Order[]
+  reviews     Review[]
+  resetTokens PasswordResetToken[]
+}
+
+/// Lien « mot de passe oublié » : seul le condensé du jeton est stocké, valable 1 h, utilisable une fois.
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+/// Compteurs anti-abus (tentatives de connexion, inscriptions, demandes de réinitialisation…).
+model RateLimit {
+  key     String   @id
+  count   Int      @default(0)
+  resetAt DateTime
+}
+
+model Category {
+  id          String    @id @default(cuid())
+  name        String
+  slug        String    @unique
+  description String?
+  image       String?
+  position    Int       @default(0)
+  products    Product[]
+}
+
+model Product {
+  id             String   @id @default(cuid())
+  name           String
+  slug           String   @unique
+  description    String
+  brand          String?
+  material       String?  // ex : Coton épais 220 g
+  fit            String?  // ex : Coupe ajustée, du S au XXL
+  price          Int      // en FCFA (XOF)
+  compareAtPrice Int?     // prix barré
+  gender         Gender   @default(UNISEXE)
+  images         String[]
+  displayScale   Int      @default(100) // taille d'affichage de l'article, en % (50 à 130)
+  colorHexes     Json     @default("{}") // couleurs proposées : { "Bleu": "#1f3bff" } ; la photo est repeinte dans ces teintes
+  recolorPrecision Int    @default(60)   // précision de la recoloration (0 stricte → 100 large)
+  featured       Boolean  @default(false)
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  categoryId String
+  category   Category  @relation(fields: [categoryId], references: [id])
+  variants   Variant[]
+  reviews    Review[]
+  orderItems OrderItem[]
+
+  @@index([categoryId])
+  @@index([active, featured])
+}
+
+model Variant {
+  id        String  @id @default(cuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  size      String  // ex : M, 42, Unique
+  color     String  // ex : Noir
+  sku       String  @unique
+  stock     Int     @default(0)
+
+  orderItems OrderItem[]
+
+  @@unique([productId, size, color])
+}
+
+model Store {
+  id      String  @id @default(cuid())
+  name    String
+  area    String  // ex : Angré, 2 Plateaux
+  address String
+  phone   String
+  hours   String
+  whatsapp String?          // numéro WhatsApp, si différent du téléphone
+  mapsUrl  String?          // lien Google Maps de la boutique
+  active   Boolean @default(true)
+  position Int     @default(0)
+  orders  Order[]
+}
+
+model Order {
+  id             String         @id @default(cuid())
+  number         String         @unique // ex : BS-20261209-4821
+  userId         String?
+  user           User?          @relation(fields: [userId], references: [id])
+  customerName   String
+  email          String
+  phone          String
+  deliveryMethod DeliveryMethod
+  storeId        String?
+  store          Store?         @relation(fields: [storeId], references: [id])
+  city           String?
+  commune        String?
+  address        String?
+  note           String?
+  subtotal       Int
+  shippingFee    Int
+  total          Int
+  status         OrderStatus    @default(PENDING)
+  stockDeducted  Boolean        @default(false)
+  emailsSent     String[]       @default([]) // e-mails déjà envoyés (CONFIRMATION, SHIPPED…) : jamais deux fois le même
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  items   OrderItem[]
+  payment Payment?
+
+  @@index([userId])
+  @@index([status])
+}
+
+model OrderItem {
+  id        String  @id @default(cuid())
+  orderId   String
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+  variantId String
+  variant   Variant @relation(fields: [variantId], references: [id])
+  name      String
+  size      String
+  color     String
+  image     String?
+  unitPrice Int
+  quantity  Int
+}
+
+model Payment {
+  id            String        @id @default(cuid())
+  orderId       String        @unique
+  order         Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  provider      String        @default("CINETPAY")
+  transactionId String        @unique
+  amount        Int
+  status        PaymentStatus @default(PENDING)
+  method        String?       // OM, MOMO, FLOOZ, WAVE…
+  paymentUrl    String?
+  raw           Json?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+}
+
+model Review {
+  id        String   @id @default(cuid())
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rating    Int
+  comment   String
+  createdAt DateTime @default(now())
+
+  @@unique([productId, userId])
+}
+
+/// Pubs et bannières réglées depuis l'admin.
+/// placement : "hero" (carrousel d'accueil), "annonce" (bandeau en haut du site),
+/// "accueil" (encart pub sur l'accueil), "boutique" (encart en haut de la boutique)
+model Promo {
+  id        String    @id @default(cuid())
+  placement String
+  kicker    String?
+  title     String
+  text      String?
+  ctaLabel  String?
+  href      String?
+  image     String?
+  bg        String    @default("#000000")
+  dark      Boolean   @default(true) // texte blanc
+  active    Boolean   @default(true)
+  position  Int       @default(0)
+  startsAt  DateTime?
+  endsAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([placement, position])
+}
+
+/// Réglages du site (bandes défilantes, écran d'accueil…), une ligne par clé.
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+/// Photos envoyées depuis l'admin quand Cloudinary n'est pas configuré (servies par /api/fichiers/[id]).
+model Upload {
+  id        String   @id @default(cuid())
+  mime      String
+  data      Bytes
+  size      Int
+  width     Int?
+  height    Int?
+  createdAt DateTime @default(now())
+}

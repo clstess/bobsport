@@ -1,0 +1,8 @@
+# Jamais envoyé à Vercel : secrets locaux et fichiers régénérés au déploiement
+.env
+.env.*
+!.env.example
+node_modules
+.next
+*.tsbuildinfo
+next-env.d.ts
